@@ -202,7 +202,31 @@ out:
     return ret;
 }
 
-//lab5 function3 YOUR CODE 
+//cs-lab4 复制 VMA 及其已映射页面，供普通 fork 建立私有地址空间。
+//lab5 function3 2410691
+int dup_mmap(struct mm_struct *to, struct mm_struct *from)
+{
+    list_entry_t *head = &from->mmap_list;
+    // 从高地址向低地址复制，新 VMA 可依次插到目标链表的头部。
+    for (list_entry_t *entry = list_prev(head); entry != head; entry = list_prev(entry))
+    {
+        struct vma_struct *source = le2vma(entry, list_link);
+        struct vma_struct *target = vma_create(source->vm_start, source->vm_end, source->vm_flags);
+        if (target == NULL)
+        {
+            return -E_NO_MEM;
+        }
+
+        // 先记下区间，确保部分复制失败时 exit_mmap 能找到已建立的映射。
+        insert_vma_struct(to, target);
+        int ret = copy_range(to->pgdir, from->pgdir, target->vm_start, target->vm_end, 0);
+        if (ret != 0)
+        {
+            return ret;
+        }
+    }
+    return 0;
+}
 
 
 

@@ -353,7 +353,53 @@ put_pgdir(struct mm_struct *mm)
     free_page(kva2page(mm->pgdir));
 }
 
-//lab5 function3 YOUR CODE update copy_mm
+//cs-lab4 按 clone_flags 选择内核地址空间、共享用户地址空间或复制用户地址空间。
+//lab5 function3 2410691 update copy_mm
+static int copy_mm(uint32_t clone_flags, struct proc_struct *proc)
+{
+    struct mm_struct *parent_mm = current->mm;
+    if (parent_mm == NULL)
+    {
+        return 0;
+    }
+
+    struct mm_struct *mm = parent_mm;
+    if (!(clone_flags & CLONE_VM))
+    {
+        mm = mm_create();
+        if (mm == NULL)
+        {
+            return -E_NO_MEM;
+        }
+
+        int ret = setup_pgdir(mm);
+        if (ret != 0)
+        {
+            mm_destroy(mm);
+            return ret;
+        }
+
+        lock_mm(parent_mm);
+        ret = dup_mmap(mm, parent_mm);
+        unlock_mm(parent_mm);
+        if (ret != 0)
+        {
+            // 子进程尚未持有此 mm，按 VMA 清理部分建立的映射和页表。
+            exit_mmap(mm);
+            put_pgdir(mm);
+            mm_destroy(mm);
+            return ret;
+        }
+    }
+
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    mm_count_inc(mm);
+    proc->mm = mm;
+    proc->pgdir = PADDR(mm->pgdir);
+    local_intr_restore(intr_flag);
+    return 0;
+}
 
 
 
@@ -376,10 +422,157 @@ copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
 }
 
 
-//lab5 function3 YOUR CODE
+//cs-lab4 准备子进程资源，完整登记后再交给调度器。
+//lab5 function3 2410691
+int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
+{
+    if (nr_process >= MAX_PROCESS)
+    {
+        return -E_NO_FREE_PROC;
+    }
+
+    struct proc_struct *proc = alloc_proc();
+    if (proc == NULL)
+    {
+        return -E_NO_MEM;
+    }
+    proc->parent = current;
+
+    int ret = setup_kstack(proc);
+    if (ret != 0)
+    {
+        goto free_proc;
+    }
+
+    ret = copy_mm(clone_flags, proc);
+    if (ret != 0)
+    {
+        goto free_kstack;
+    }
+    copy_thread(proc, stack, tf);
+
+    // 同一临界区内建立 PID 索引和父子关系。set_links 也更新进程总数。
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    proc->pid = get_pid();
+    hash_proc(proc);
+    set_links(proc);
+    local_intr_restore(intr_flag);
+
+    wakeup_proc(proc);
+    return proc->pid;
+
+free_kstack:
+    put_kstack(proc);
+free_proc:
+    kfree(proc);
+    return ret;
+}
 
 
-//lab5 function4 YOUR CODE
+//lab5 function4 2410691
+//cslab4 退出时释放用户地址空间，留下退出状态供父进程回收。
+int do_exit(int error_code)
+{
+    struct proc_struct *proc = current;
+    if (proc == idleproc || proc == initproc)
+    {
+        panic("idleproc and initproc cannot exit.");
+    }
+
+    bool intr_flag;
+    struct mm_struct *mm = proc->mm;
+    if (mm != NULL)
+    {
+        // 先切到内核页表，再交还当前进程对用户地址空间的引用。
+        local_intr_save(intr_flag);
+        proc->pgdir = boot_pgdir_pa;
+        lsatp(proc->pgdir);
+        flush_tlb();
+        proc->mm = NULL;
+        bool last_ref = (mm_count_dec(mm) == 0);
+        local_intr_restore(intr_flag);
+
+        if (last_ref)
+        {
+            exit_mmap(mm);
+            put_pgdir(mm);
+            mm_destroy(mm);
+        }
+    }
+
+    local_intr_save(intr_flag);
+    proc->exit_code = error_code;
+    proc->wait_state = 0;
+    proc->state = PROC_ZOMBIE;
+
+    struct proc_struct *parent = proc->parent;
+    if (parent->state == PROC_SLEEPING && parent->wait_state == WT_CHILD)
+    {
+        wakeup_proc(parent);
+    }
+
+    // 只调整父子和兄弟关系，保留子进程原有的全局链表和 PID 索引。
+    while (proc->cptr != NULL)
+    {
+        struct proc_struct *child = proc->cptr;
+        proc->cptr = child->optr;
+        child->parent = initproc;
+        child->yptr = NULL;
+        child->optr = initproc->cptr;
+        if (child->optr != NULL)
+        {
+            child->optr->yptr = child;
+        }
+        initproc->cptr = child;
+
+        if (child->state == PROC_ZOMBIE &&
+            initproc->state == PROC_SLEEPING && initproc->wait_state == WT_CHILD)
+        {
+            wakeup_proc(initproc);
+        }
+    }
+    local_intr_restore(intr_flag);
+
+    // 退出路径仍在使用自己的内核栈，留给父进程的 do_wait 做最终回收。
+    schedule();
+    panic("zombie process %d resumed after do_exit.", proc->pid);
+}
+
+//cslab4 请求在返回用户态前重新调度，保留当前进程的可运行状态。
+int do_yield(void)
+{
+    current->need_resched = 1;
+    return 0;
+}
+
+//cslab4 请求目标在安全点退出，并唤醒处于可中断等待的目标。
+int do_kill(int pid)
+{
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    struct proc_struct *proc = find_proc(pid);
+    int ret;
+    if (proc == NULL || proc == idleproc || proc == initproc)
+    {
+        ret = -E_INVAL;
+    }
+    else if (proc->state == PROC_ZOMBIE || (proc->flags & PF_EXITING))
+    {
+        ret = -E_KILLED;
+    }
+    else
+    {
+        proc->flags |= PF_EXITING;
+        if (proc->state == PROC_SLEEPING && (proc->wait_state & WT_INTERRUPTED))
+        {
+            wakeup_proc(proc);
+        }
+        ret = 0;
+    }
+    local_intr_restore(intr_flag);
+    return ret;
+}
 
 //lab5 function2 2413330
 // Copy through the kernel's physical-memory mapping. Besides VMA validation,

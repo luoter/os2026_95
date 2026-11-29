@@ -342,8 +342,7 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
         if (pde1 & PTE_V)
         {
             pd0 = page2kva(pde2page(pde1));
-            // try to free all page tables
-            free_pd0 = 1;
+            //cs-lab4 先回收当前区间内已清空的末级页表。
             do
             {
                 pde0 = pd0[PDX0(d0start)];
@@ -365,11 +364,19 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
                         pd0[PDX0(d0start)] = 0;
                     }
                 }
-                else
-                    free_pd0 = 0;
                 d0start += PTSIZE;
             } while (d0start != 0 && d0start < d1start + PDSIZE && d0start < end);
-            // free level 0 page directory only when all pde0s in it are already invalid
+
+            //cs-lab4 相邻 VMA 可能共用同一个下级目录，确认整个目录为空再释放。
+            free_pd0 = 1;
+            for (size_t i = 0; i < NPDEENTRY; i++)
+            {
+                if (pd0[i] & PTE_V)
+                {
+                    free_pd0 = 0;
+                    break;
+                }
+            }
             if (free_pd0)
             {
                 free_page(pde2page(pde1));
@@ -382,7 +389,52 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
 }
 
 
-//lab5 function3 YOUR CODE 
+//cs-lab4 按页复制虚拟地址区间，保留原有访问权限。
+//lab5 function3 2410691
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)
+{
+    assert(start % PGSIZE == 0 && end % PGSIZE == 0);
+    assert(USER_ACCESS(start, end));
+
+    while (start < end)
+    {
+        pte_t *ptep = get_pte(from, start, 0);
+        if (ptep == NULL)
+        {
+            // 缺少末级页表时，直接跳至下一个页表覆盖的区间。
+            start = ROUNDDOWN(start, PTSIZE) + PTSIZE;
+            continue;
+        }
+        if (*ptep & PTE_V)
+        {
+            struct Page *source = pte2page(*ptep);
+            struct Page *target = source;
+            if (!share)
+            {
+                target = alloc_page();
+                if (target == NULL)
+                {
+                    return -E_NO_MEM;
+                }
+                memcpy(page2kva(target), page2kva(source), PGSIZE);
+            }
+
+            uint32_t perm = *ptep & PTE_USER;
+            int ret = page_insert(to, target, start, perm);
+            if (ret != 0)
+            {
+                // 本页尚未挂入子页表，之前已挂入的页由上层统一回收。
+                if (!share)
+                {
+                    free_page(target);
+                }
+                return ret;
+            }
+        }
+        start += PGSIZE;
+    }
+    return 0;
+}
 
 
 //lab4 请补充你在lab4中的代码

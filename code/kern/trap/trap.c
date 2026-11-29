@@ -120,6 +120,11 @@ void interrupt_handler(struct trapframe *tf)
         {
             print_ticks();
         }
+        //cslab4 时钟中断为用户进程提供调度点，其他进程才有机会终止忙等进程。
+        if (current != NULL && !trap_in_kernel(tf))
+        {
+            current->need_resched = 1;
+        }
         break;
     case IRQ_U_SOFT:
         cprintf("User software interrupt\n");
@@ -178,10 +183,9 @@ void exception_handler(struct trapframe *tf)
         tf->epc += instr_length(tf->epc);
         break;
     case CAUSE_USER_ECALL:
-        /* 用户态发起系统调用：交给 syscall 统一分发 */
-        syscall();
-        /* ecall 固定为 4 字节，前移 epc 以免返回后重复执行同一条指令 */
+        //cs-lab4 先推进 epc，让 fork 复制的 trapframe 从 ecall 的下一条指令恢复。
         tf->epc += 4;
+        syscall();
         break;
     default:
         /* 本实验不要求恢复的异常：直接打印 Trap frame 兜底 */
