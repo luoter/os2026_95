@@ -10,8 +10,9 @@
 中实现 Lab 5 功能模块一：用户态系统调用功能。
 
 [任务]
-只修改 kern/trap/trap.c 的 exception_handler() 和 kern/syscall/syscall.c 中标有
-"//lab5 function1 YOUR CODE" 的位置，保留原有注释，不得修改函数签名，不得实现其他功能模块。
+只修改 kern/trap/trap.c 的 exception_handler()，以及 kern/syscall/syscall.c 中系统调用入口
+相关部分（syscalls[] 数组前的原型声明和标有 "//lab5 function1 YOUR CODE" 的位置），
+保留原有注释，不得修改函数签名，不得实现其他功能模块。
 
 [已知条件]
 - struct trapframe 定义在 kern/trap/trap.h：gpr.a0 保存系统调用号，gpr.a1~a5 保存参数，
@@ -25,7 +26,8 @@
 [要求]
 1. exception_handler 增加 CAUSE_USER_ECALL 分支：调用 syscall() 后执行 tf->epc += 4。
 2. syscall 从 current->tf 读取 a0 作为编号、a1~a5 作为参数；编号必须满足
-   0 < num < NUM_SYSCALLS 且 syscalls[num] != NULL，否则向 a0 写入 -E_INVAL。
+   0 < num < NUM_SYSCALLS 且 syscalls[num] != NULL，否则只向 a0 写入 -E_INVAL，
+   不输出调试信息。
 3. 合法调用时把 syscalls[num] 的返回值写回 tf->gpr.a0。
 4. sys_exit 转调 do_exit；sys_fork 以 tf->gpr.sp 和 current->tf 转调 do_fork(0, stack, tf)。
 5. sys_wait 的 code_store 非空时按可写检查；sys_exec 的 name、binary 按只读检查；
@@ -34,12 +36,14 @@
    sys_putc 调用 cputchar 后返回 0；sys_pgdir 在框架未提供 print_pgdir 时直接返回 0。
 
 [约束]
-- syscalls[] 数组位于函数定义之前，必须在数组前补 static 前向声明，并包含 <vmm.h>、<error.h>。
+- syscalls[] 数组位于函数定义之前，必须在数组前补 static 前向声明，并包含 <vmm.h>、<error.h>；
+  该声明是唯一允许写在标记之外的新增代码。
+- 只保留功能逻辑，不添加调试输出或验证代码。
 - 不修改系统调用编号和参数顺序，不信任任何用户指针。
-- 只修改标记处，不得修改框架测试和接口声明，不得硬编码测试数据。
+- 只修改上述范围，不得修改框架测试和接口声明，不得硬编码测试数据。
 
 [输出]
-给出可直接替换标记处的 C 代码，注释使用中文；说明修改的文件和核心实现；
+给出可直接写入上述范围的 C 代码，注释使用中文；说明修改的文件和核心实现；
 执行 make 与 test_lab5_syscall 验证，不得声称未实际运行的测试通过。
 ````
 

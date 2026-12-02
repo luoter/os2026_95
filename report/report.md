@@ -6,7 +6,7 @@
 | -------- | ---------------------------------- |
 | **实验名称** | Lab5 : \[用户程序]                  |
 | **小组成员** | 2413330-张子馨、2410691-刘思岑、2411191-王可 |
-| **完成日期** | 2026-11-28                         |
+| **完成日期** | 2026-11-30                         |
 
 ### 小组分工
 
@@ -65,11 +65,6 @@
 
 ## 四、实验内容与实现
 
-<!-- 
-说明：本部分按照 exercises 文档中的练习顺序组织
-每个功能模块或者练习中可能包含多项任务，请根据实际情况调整
--->
-
 ### 功能模块一：用户态系统调用功能
 
 **负责人：** 2413330-张子馨
@@ -109,7 +104,7 @@ static int sys_pgdir(uint64_t arg[]);
 
 ````markdown
 
-请完成 Lab 5 功能模块一：用户态系统调用功能。只修改 `kern/trap/trap.c` 和 `kern/syscall/syscall.c` 中标有 `lab5 function1` 的位置，保留原有注释，不要实现其他功能模块。
+请完成 Lab 5 功能模块一：用户态系统调用功能。只修改 `kern/trap/trap.c` 的 `exception_handler()`，以及 `kern/syscall/syscall.c` 中系统调用入口相关部分（`syscalls[]` 数组前的原型声明和标有 `lab5 function1` 的位置），保留原有注释，不要实现其他功能模块。
 
 [RELY]
 - `struct trapframe` 见 `kern/trap/trap.h`：`gpr.a0` 为系统调用号，`gpr.a1~a5` 为参数，`epc` 为陷入地址，`cause` 为异常原因。
@@ -119,13 +114,15 @@ static int sys_pgdir(uint64_t arg[]);
 
 [SPECIFICATION]
 1. `exception_handler` 增加 `CAUSE_USER_ECALL` 分支：调用 `syscall()`，然后执行 `tf->epc += 4`。
-2. `syscall` 从 `current->tf` 读取编号与参数；编号必须满足 `0 < num < NUM_SYSCALLS` 且 `syscalls[num] != NULL`，否则向 `a0` 写入 `-E_INVAL` 并打印提示。
+2. `syscall` 从 `current->tf` 读取编号与参数；编号必须满足 `0 < num < NUM_SYSCALLS` 且 `syscalls[num] != NULL`，否则只向 `a0` 写入 `-E_INVAL`，不输出调试信息。
 3. 合法调用时把返回值写回 `tf->gpr.a0`。
-4. `sys_fork` 传 `do_fork(0, tf->gpr.sp, current->tf)`；`sys_wait` 的 `code_store` 非空时必须按可写检查；`sys_exec` 的 `name` 与 `binary` 必须按只读检查，失败返回 `-E_INVAL`。
-5. `sys_putc` 返回 0，`sys_getpid` 返回 `current->pid`；`sys_pgdir` 在框架未提供 `print_pgdir` 实现时直接返回 0。
+4. `sys_exit` 转调 `do_exit((int)arg[0])`；`sys_yield`、`sys_kill` 分别转调 `do_yield()`、`do_kill((int)arg[0])`。
+5. `sys_fork` 传 `do_fork(0, tf->gpr.sp, current->tf)`；`sys_wait` 的 `code_store` 非空时必须按可写检查，通过后转调 `do_wait(pid, code_store)`；`sys_exec` 的 `name` 与 `binary` 必须按只读检查，通过后转调 `do_execve(name, len, binary, size)`，任一检查失败返回 `-E_INVAL`。
+6. `sys_putc` 调用 `cputchar((int)arg[0])` 后返回 0，`sys_getpid` 返回 `current->pid`；`sys_pgdir` 在框架未提供 `print_pgdir` 实现时直接返回 0。
 
 [CONSTRAINT]
-- `syscalls[]` 数组位于函数定义之前，必须在数组前补 `static` 前向声明，并包含 `<vmm.h>`、`<error.h>`。
+- `syscalls[]` 数组位于函数定义之前，必须先在该数组前补 `static` 前向声明，并包含 `<vmm.h>`、`<error.h>`；该声明是唯一允许写在标记之外的新增代码。
+- 只保留功能逻辑，不添加调试输出或验证代码。
 - 不修改系统调用号和参数顺序；不信任任何用户指针；保留 `lab5 function1` 注释。
 
 ````
@@ -140,36 +137,36 @@ static int sys_pgdir(uint64_t arg[]);
 
 **遇到的问题：**
 - 问题1：`syscalls[]` 数组在函数定义之前引用 `sys_exit` 等符号，编译报 `undeclared here (not in a function)`。
-- 问题2：`sys_wait`/`sys_exec` 中的 `user_mem_check` 与 `E_INVAL` 未声明，编译报隐式声明和未定义错误。
+- 问题2：`sys_wait`/`sys_exec` 使用了 `user_mem_check` 与 `E_INVAL`，但未声明对应头文件，编译报隐式声明和未定义错误。
 
 **问题解决策略：**
-- 针对问题1：在数组前补充 `static` 函数原型，保持原有 `lab5 function1` 注释位置不变。
-- 针对问题2：补充 `<vmm.h>` 和 `<error.h>`，并在提示词的 `[RELY]` 中列出可借助接口的声明位置。
+- 针对问题1：在提示词 `[CONSTRAINT]` 中要求先在 `syscalls[]` 前补 `static` 前向声明。
+- 针对问题2：在提示词 `[RELY]` 中补充 `kern/mm/vmm.h`、`libs/error.h`、`kern/process/proc.h` 等接口声明位置，并要求包含对应头文件。
+
+---
+
+##### 第二次迭代
+
+**遇到的问题：**
+- 问题1：`sys_pgdir` 调用未实现的 `print_pgdir()`，链接报 `undefined reference to 'print_pgdir'`。
+- 问题2：非法编号分支输出 `unknown syscall` 调试信息，不符合“只保留功能逻辑”的要求。
+
+**问题解决策略：**
+- 针对问题1：在提示词 `[SPECIFICATION]` 中明确“框架未提供 `print_pgdir` 实现时，`sys_pgdir` 直接返回 0”。
+- 针对问题2：在提示词 `[SPECIFICATION]`、`[CONSTRAINT]` 中明确非法编号只写回 `-E_INVAL`，不添加调试输出或验证代码。
 
 **最终结果：**
 
 经过 2 次迭代，该模块最终：
-- ✅ `trap.c` 与 `syscall.c` 编译通过
-- ⏳ 完整内核链接与 qemu 运行需在模块二至四补齐 `do_fork`、`do_wait`、`do_execve`、`do_exit`、`do_yield`、`do_kill`、`proc_init` 后统一验证
-- ✅ `test_lab5_syscall` 关注的 `epc += 4`、`getpid` 返回值写回、非法编号返回 `-E_INVAL` 均已按约定实现
+- `trap.c` 与 `syscall.c` 编译通过，无错误无警告
+- 模块一相关测试点符合预期：`epc += 4`、`getpid` 返回值写回、非法编号返回 `-E_INVAL`
+- 功能符合预期，且不再依赖框架未实现的 `print_pgdir`
 
 **关键改进点总结：**
-1. 在 `[SPECIFICATION]` 中明确 `a0` 为编号、`a1~a5` 为参数、返回值写回 `a0` 的约定。
-2. 明确 `ecall` 长度固定为 4 字节，必须前移 `epc`。
-3. 明确所有用户指针先经 `user_mem_check` 检查，非法编号统一返回 `-E_INVAL`。
+1. `[RELY]` 补齐 trapframe、用户态封装、错误码和进程管理接口的声明位置。
+2. `[SPECIFICATION]` 明确编号、参数、返回值的寄存器约定，以及 `sys_pgdir` 在缺少 `print_pgdir` 时的行为。
+3. `[CONSTRAINT]` 明确前置声明、必要头文件和“只保留功能逻辑、不加调试输出”的边界。
 
-
----
-
-##### 第二次迭代（如有）
-
-[按照和第一次迭代相同的格式]
-
----
-
-##### 第三次迭代（如有）
-
-[按照和第一次迭代相同的格式]
 
 ---
 
@@ -643,17 +640,88 @@ int do_kill(int pid);
 2. 在测试中加入无效 PID、受保护进程和重复终止请求，同时验证 `kill()` 只主动唤醒可中断等待的目标。
 
 ---
+### 分支任务：gdb 调试系统调用以及返回
+
+#### 操作步骤
+
+##### 1. 三终端搭建
+
+- 终端1：`cd code && make debug`
+- 终端2：
+  ```
+  pgrep -f qemu-system-riscv64
+  sudo gdb -p <PID>
+  (gdb) handle SIGPIPE nostop noprint
+  (gdb) symbol-file /home/os/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64
+  (gdb) b riscv_cpu_do_interrupt
+  (gdb) b helper_sret
+  (gdb) c
+  ```
+- 终端3：
+  ```
+  make gdb
+  (gdb) add-symbol-file obj/__user_exit.out
+  (gdb) b kern_init
+  (gdb) c
+  ```
+
+##### 2. 让RISC-V gdb停在ecall指令上
+
+kern_init停住后，在用户态syscall函数的内联汇编里断ecall指令地址，然后让程序跑。
+
+- 终端3：
+  ```
+  (gdb) b *0x800104
+  (gdb) c
+  (gdb) i r $pc
+  ```
+
+##### 3. 观察QEMU处理ecall
+
+RISC-V gdb停在ecall上后，执行指令，同时原生gdb命中riscv_cpu_do_interrupt。此时ecall已发生，QEMU正在异常入口写CSR寄存器模拟硬件trap。
+
+- 终端3（执行ecall）：`(gdb) si`
+- 终端2（命中断点后观察）：
+  ```
+  (gdb) p/x cause
+  (gdb) p/x env->priv
+  (gdb) p/x env->pc
+  (gdb) p/x env->sepc
+  (gdb) p/x env->priv
+  (gdb) p/x env->pc
+  ```
+
+##### 4. 观察QEMU处理sret
+
+删掉ecall断点让内核跑完syscall，在trap收尾的sret指令前停住，执行sret后原生gdb命中helper_sret。
+
+- 终端2：`(gdb) delete breakpoints`
+- 终端3：
+  ```
+  (gdb) b kern/trap/trapentry.S:135
+  (gdb) c
+  (gdb) si
+  ```
+- 终端2（自动命中helper_sret后观察）：
+  ```
+  (gdb) p/x retpc
+  (gdb) p/x env->priv
+  ```
+
+#### 遇到的问题
+
+1. **exit.c:9 断点长时间不命中**：发现内核默认跑 `KERNEL_EXECVE(hello)` 不是 exit。改 `proc.c` 里 `user_main` 把 hello 换成 exit，重编译解决。
+
+2. **原生 gdb 报 "Function riscv_cpu_do_interrupt not defined"**：QEMU 是 PIE 二进制，ASLR 后符号地址重定位，gdb attach 时没正确加载。手动 `symbol-file /path/to
+
+
+---
 
 ## 五、测试与验证
 
-<!-- 根据该实验的具体情况，提供完整的测试运行截图，应包含：
-- 编译及运行成功的输出（make qemu），可能有多个
-- 测试通过的结果（make grade），只有一个
--->
-
 **测试截图：**
 
-![测试结果截图](./images/test_result.png)
+![测试结果截图](./images/make_grade.png)
 
 ---
 
