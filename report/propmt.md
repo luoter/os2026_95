@@ -170,3 +170,171 @@ static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 6. 若能获取lab5代码，比较一个lab5与lab6实现不同的同名函数，解释改动原因和不修改的后果；若无法获取，明确说明，不编造代码差异。
 
 ````
+
+## [2413330-张子馨] 功能模块三：Stride Scheduling 调度算法
+
+### 最终提示词
+
+````markdown
+[PROMPT]
+
+请阅读我上传的《riscv64-ucore-lab6-guide.pdf》，在当前实验代码仓库中完成功能模块三：Stride Scheduling 调度算法。
+
+你是终端agent，请直接检查代码、修改文件并运行验证，不要只给出实现建议或让我手动粘贴代码。
+
+主要修改位置：
+kern/schedule/default_sched_stride.c 中标有
+//lab6 function3 YOUR CODE
+的位置；完成后在 kern/schedule/sched.c 的 sched_init() 中把调度类切换为 stride_sched_class。
+
+开始修改前，请先阅读：
+1. 指导书“功能模块三”和“stride调度算法”下的“基本思路”“使用优先队列实现 Stride Scheduling”及执行结果示例；
+2. kern/schedule/sched.h、kern/schedule/sched.c；
+3. kern/schedule/default_sched.h、kern/schedule/default_sched.c；
+4. kern/process/proc.h、kern/process/proc.c 中 lab6_set_priority() 与 alloc_proc()；
+5. libs/skew_heap.h 中的斜堆接口与 le2proc() 等转换宏；
+6. user/priority.c，了解优先级如何设置和最终 CPU 时间的观察方式。
+
+先确认现有调度框架如何调用各接口、斜堆接口的参数与返回值约定，再完成 Stride 调度器。以实际仓库中的函数签名、数据结构及调用约定为准。
+
+本次范围是功能模块三。不要修改或重写功能模块二的 RR 调度器，不要引入多核调度；保留已有代码和用户修改。如发现影响本模块运行的前置缺失（例如功能模块一尚未完成），先定位并说明，不擅自扩展到其他模块。
+
+
+[RELY]
+
+可以依赖并复用项目已有的以下结构、字段和接口，不要重复实现：
+
+1. 调度类与运行队列：
+   struct sched_class（name、init、enqueue、dequeue、pick_next、proc_tick）；
+   struct run_queue（重点使用 lab6_run_pool、proc_num、max_time_slice）。
+
+2. 进程控制块：
+   struct proc_struct，重点使用 lab6_run_pool、lab6_stride、lab6_priority、time_slice、need_resched、rq。
+
+3. 优先队列（斜堆）接口：
+   skew_heap_init()、skew_heap_insert()、skew_heap_remove()、skew_heap_merge()；
+   以及 le2proc()、offsetof 等转换宏。
+
+4. 项目已有的 assert()、NULL、idleproc、current 等定义与声明。
+
+5. 通用调度框架 sched.c 已负责：
+   - 过滤 idleproc（sched_class_enqueue 不把 idleproc 入队）；
+   - 在 schedule() 中按“入队当前进程 → pick_next → dequeue 选中进程 → proc_run”的流程调用接口；
+   - 时钟中断路径通过 sched_class_proc_tick() 分发 proc_tick；
+   - 中断保护由框架负责，不需要在调度类中额外加锁或开关中断。
+
+注意：
+- 阅读实际定义，确认斜堆比较函数的参数是 skew_heap_entry_t*（void*），需用 le2proc(x, lab6_run_pool) 还原进程；
+- 确认 struct run_queue 同时有 run_list 和 lab6_run_pool，Stride 调度器只使用 lab6_run_pool 和 proc_num，不要混用链表；
+- 确认 BIG_STRIDE 在仓库中尚未定义，需要自行给出合理定义（如 0x7FFFFFFF）；
+- 确认 lab6_set_priority() 对 0 的处理，但调度器自身仍应对 lab6_priority == 0 做防御，避免除零；
+- 确认框架对 idleproc 的处理约定，不要改变空闲进程的调度行为。
+
+
+[GUARANTEE]
+
+必须完成以下六个函数，保持现有签名不变：
+
+static int proc_stride_comp_f(void *a, void *b);
+static void stride_init(struct run_queue *rq);
+static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void stride_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *stride_pick_next(struct run_queue *rq);
+static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+
+同时完成 struct sched_class stride_sched_class 的定义，将上述接口正确绑定，并将调度类名称设置为 "stride_scheduler"；在 sched_init() 中把当前调度类切换为 stride_sched_class。
+
+实现必须保证：
+1. 按 Stride 调度规则：每次选择当前 stride 最小的可运行进程，并在选中时按优先级增加其 stride（步长 = BIG_STRIDE / lab6_priority，优先级为 0 时按 1 处理）。
+2. 使用斜堆维护运行池，保持 lab6_run_pool、proc->rq、rq->proc_num 等状态一致，不重复入堆、不重复出堆、不发生计数下溢。
+3. 正确处理 uint32_t stride 回绕溢出，使回绕后仍能正确比较两个进程 stride 的大小。
+4. 正确处理优先级为 0、空运行队列、时间片无效/耗尽等边界情况。
+5. 不在 stride_pick_next() 中执行出队或进程切换；出队由框架调用 dequeue 完成；不在 proc_tick() 中直接调用 schedule()。
+6. 与现有调度框架兼容，能够正常编译；在功能模块一完成后应能通过 make grade 中的 Stride Scheduler 测试以及 priority 程序的观察。
+
+完成后：
+- 执行项目适用的构建命令；若因其他模块未完成导致链接失败，明确区分阻塞原因与 Stride 实现问题，不编造运行结果；
+- 在环境允许时运行 make grade 和 priority 测试，观察不同优先级进程获得的 CPU 时间是否大致符合优先级比例；
+- 报告实际执行的命令、结果和必要日志。
+
+
+[SPECIFICATION]
+
+1. proc_stride_comp_f(void *a, void *b)
+
+- 将 a、b 视为 &proc->lab6_run_pool，通过 le2proc(a, lab6_run_pool) 得到两个进程指针。
+- 比较两者的 lab6_stride：a 的 stride 大于 b 返回 1，等于返回 0，小于返回 -1，供斜堆维护最小堆性质。
+- 使用有符号差值（如 int32_t c = (int32_t)(p->lab6_stride - q->lab6_stride)）比较，避免无符号数回绕后直接使用 < / > 比较出错。
+- 不修改任何进程状态。
+
+2. stride_init(struct run_queue *rq)
+
+- 将 rq->lab6_run_pool 置为 NULL。
+- 将 rq->proc_num 置为 0。
+- 保留由 sched_init() 配置的 max_time_slice，不覆盖。
+- 不做进程创建、进程切换等无关初始化。
+
+3. stride_enqueue(struct run_queue *rq, struct proc_struct *proc)
+
+- 使用断言阻止 idleproc 作为普通进程入队，并检查 proc 当前不在运行队列中（如 proc->rq == NULL）。
+- 若 proc->lab6_priority == 0，将其按 1 处理，避免后续除零。
+- 若 proc->time_slice <= 0 或大于 rq->max_time_slice，则重置为 rq->max_time_slice；有效剩余时间片予以保留。
+- 设置 proc->rq = rq。
+- 使用 skew_heap_insert(rq->lab6_run_pool, &proc->lab6_run_pool, proc_stride_comp_f) 将进程插入斜堆，并更新 rq->lab6_run_pool。
+- 将 rq->proc_num 增加 1。
+- 不在此处修改 lab6_stride、清除 need_resched 或直接切换进程。
+
+4. stride_dequeue(struct run_queue *rq, struct proc_struct *proc)
+
+- 断言 rq->proc_num > 0 且 proc 当前属于 rq（如 proc->rq == rq）。
+- 使用 skew_heap_remove(rq->lab6_run_pool, &proc->lab6_run_pool, proc_stride_comp_f) 将其移出斜堆，并更新 rq->lab6_run_pool。
+- 将 rq->proc_num 减少 1，并将 proc->rq 清空为 NULL。
+- 不重置时间片、不释放进程、不修改无关状态。
+
+5. stride_pick_next(struct run_queue *rq)
+
+- 运行池为空（rq->lab6_run_pool == NULL）时返回 NULL，由上层调度框架回退到 idleproc。
+- 否则通过 le2proc(rq->lab6_run_pool, lab6_run_pool) 取得堆顶进程。
+- 按优先级更新该进程的 stride：priority = (lab6_priority == 0) ? 1 : lab6_priority；lab6_stride += BIG_STRIDE / priority。
+- 只选择并更新 stride，不将其移出斜堆、不修改 proc_num、time_slice 或 need_resched。
+- 出队由框架随后调用 stride_dequeue() 完成。
+
+6. stride_proc_tick(struct run_queue *rq, struct proc_struct *proc)
+
+- 若 proc->time_slice > 0，将其减 1。
+- 当 proc->time_slice <= 0 时，将 proc->need_resched 置为 1，请求重新调度。
+- 时间片未耗尽时不清除已设置的 need_resched。
+- 不在此处补满时间片、修改斜堆或直接调用 schedule()/proc_run()。
+- 空闲进程的 tick 处理由框架负责，保持既有约定。
+
+7. stride_sched_class 与调度类切换
+
+- 使用项目已有结构体定义和命名风格定义 struct sched_class stride_sched_class：
+  name      = "stride_scheduler"
+  init      -> stride_init
+  enqueue   -> stride_enqueue
+  dequeue   -> stride_dequeue
+  pick_next -> stride_pick_next
+  proc_tick -> stride_proc_tick
+- 在 sched_init() 中把 sched_class 指向 &stride_sched_class，使系统实际运行 Stride 调度器。
+
+8. 验证与最终交付
+
+至少验证以下行为（可先基于 tools/test_lab6.c 的 Stride 用例理解预期）：
+- init 后 proc_num == 0 且 lab6_run_pool == NULL；
+- 多个不同优先级的进程入堆后，pick_next 选择 stride 最小者，并在选中后按优先级增大其 stride；
+- 出队后节点正确移出、proc_num 正确，全部出队后运行池为空；
+- 优先级为 0 不会导致除零或异常；
+- 时间片从 1 减到 0 时置位 need_resched；
+- 空运行队列时 pick_next 返回 NULL。
+
+优先使用现有测试；必要时补充有针对性的验证，不要修改测试标准或硬编码输出。
+
+最终请提供：
+1. 修改文件和关键代码位置；
+2. 六个接口及 stride_sched_class 绑定的实现说明；
+3. 斜堆操作、stride 更新与溢出处理、边界情况的说明；
+4. 构建及（在依赖满足时）make grade / priority 的实际结果与未解决问题；
+5. 用于实验报告的分析：为什么经过足够多时间片后，各进程获得的时间片数与优先级成正比。
+
+````
