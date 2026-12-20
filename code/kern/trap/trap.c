@@ -19,13 +19,10 @@
 
 #define TICK_NUM 100
 
-static void print_ticks()
+// Lab 6 的 priority 测试运行超过 100 个节拍，输出计数后继续执行。
+static void print_ticks(void)
 {
     cprintf("%d ticks\n", TICK_NUM);
-#ifdef DEBUG_GRADE
-    cprintf("End of Test.\n");
-    panic("EOT: kernel seems ok.");
-#endif
 }
 
 /* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
@@ -95,7 +92,79 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab6 function1-2 YOUR CODE update interrupt_handler
+// 从 Lab 5 恢复指令长度辅助函数和各类中断的处理分支。
+//lab3 请补充你在lab3中的代码
+
+/* 读取出错的指令，按 RISC-V 编码规则返回其长度：
+ * 低 2 位为 0b11 表示 32 位指令，否则为 16 位压缩指令 */
+static uintptr_t instr_length(uintptr_t epc)
+{
+    uint16_t insn = *(volatile uint16_t *)epc;
+    return (insn & 0x3) == 0x3 ? 4 : 2;
+}
+
+//lab6 function1-2 2410691 update interrupt_handler
+void interrupt_handler(struct trapframe *tf)
+{
+    /* scause 最高位为 1 表示中断，去掉该位得到中断原因 */
+    uintptr_t cause = tf->cause & ~((uintptr_t)1 << 63);
+
+    switch (cause)
+    {
+    case IRQ_S_TIMER:
+        /* 必须重新设置下一次时钟事件，否则只会收到一次时钟中断 */
+        clock_set_next_event();
+        ticks++;
+        if (ticks % TICK_NUM == 0)
+        {
+            print_ticks();
+        }
+        // 将节拍交给当前调度类处理时间片。trap() 在返回用户态前检查重调度标记。
+        if (current != NULL)
+        {
+            sched_class_proc_tick(current);
+        }
+        break;
+    case IRQ_U_SOFT:
+        cprintf("User software interrupt\n");
+        break;
+    case IRQ_S_SOFT:
+        cprintf("Supervisor software interrupt\n");
+        break;
+    case IRQ_H_SOFT:
+        cprintf("Hypervisor software interrupt\n");
+        break;
+    case IRQ_M_SOFT:
+        cprintf("Machine software interrupt\n");
+        break;
+    case IRQ_U_TIMER:
+        cprintf("User timer interrupt\n");
+        break;
+    case IRQ_H_TIMER:
+        cprintf("Hypervisor timer interrupt\n");
+        break;
+    case IRQ_M_TIMER:
+        cprintf("Machine timer interrupt\n");
+        break;
+    case IRQ_U_EXT:
+        cprintf("User external interrupt\n");
+        break;
+    case IRQ_S_EXT:
+        cprintf("Supervisor external interrupt\n");
+        break;
+    case IRQ_H_EXT:
+        cprintf("Hypervisor external interrupt\n");
+        break;
+    case IRQ_M_EXT:
+        cprintf("Machine external interrupt\n");
+        break;
+    default:
+        /* 无法识别的中断：输出完整 Trap frame 以辅助调试 */
+        cprintf("Unknown interrupt: cause %d\n", (int)cause);
+        print_trapframe(tf);
+        break;
+    }
+}
 
 void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
