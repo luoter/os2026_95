@@ -6,7 +6,7 @@
 | -------- | ---------------------------------- |
 | **实验名称** | Lab6 : 进程调度                        |
 | **小组成员** | 2413330-张子馨、2410691-刘思岑、2411191-王可 |
-| **完成日期** | 2026-MM-DD                         |
+| **完成日期** | 2026-12-20                         |
 
 ### 小组分工
 
@@ -33,7 +33,7 @@
 | 成员          | AI 编程工具           | 底层模型                                | 备注                         |
 | ----------- | ----------------- | ----------------------------------- | -------------------------- |
 | 2413330-张子馨 | Cline（VS Code 插件） | DeepSeek-V4-Flash 和 DeepSeek-V4-pro | 勾选了计划和执行时使用不同的模型           |
-| 2410691-刘思岑 | Codex（VS Code 插件） | ChatGPT-5.6 Sol                     | 无                          |
+| 2410691-刘思岑 | Codex（VS Code 插件） | ChatGPT-6.1 Sol                     | 无                          |
 | 2411191-王可  | Codex（终端 Agent）   | GPT-6.1-Sol                         | 使用 WSL 环境运行 Codex 终端 Agent |
 
 ***
@@ -72,17 +72,32 @@ static struct proc_struct *alloc_proc(void);
 
 **功能说明：**
 
-\[待填写]
+alloc_proc() 负责分配进程控制块，并将新进程初始化为 PROC_UNINIT。在保留 Lab 5 原有字段初始化的基础上，Lab 6 增加了六个调度字段的初始化。将 rq 置为 NULL，表示进程尚未进入运行队列。使用 list_init() 初始化 run_link，使用 skew_heap_init() 初始化 lab6_run_pool，分别为 RR 的链表和 Stride 的斜堆准备独立节点。将 time_slice 和 lab6_stride 置为 0，将 lab6_priority 置为 1。进程创建完成后由 wakeup_proc() 将其交给调度器，首次入队时由调度类分配时间片。
 
 ##### 最终提示词
 
 ```markdown
-[待填写]
+根据 Lab 6 指导书中功能模块一的任务一，检查 kern/process/proc.c 的
+alloc_proc() 和 kern/process/proc.h 中的 struct proc_struct。
+
+如果 Lab 6 模板缺少 alloc_proc() 及其调用路径所需的前置实现，请从已有的
+Lab 5 项目补回相应代码，保留原有的进程状态、PID、上下文、页表和父子关系
+等字段的初始化。内存分配失败时返回 NULL。
+
+在 lab6 function1-1 标记处补齐六个调度字段。rq 设为 NULL，run_link
+使用 list_init() 初始化，time_slice 设为 0，lab6_run_pool 使用
+skew_heap_init() 初始化，lab6_stride 设为 0，lab6_priority 设为 1。
+分配进程控制块时不执行入队操作，时间片由调度类在入队时分配。
+
+请在关键改动处添加中文注释，说明字段初值及其作用。完成后编译内核，并通过
+现有程序验证进程创建、唤醒和回收路径。按实际结果记录验证情况。
+
 ```
 
 ##### 实现迭代过程
 
-本任务的实现经历了 \[N] 次迭代，过程如下：
+本任务的实现经历了1次迭代，过程如下：
+
 
 ***
 
@@ -90,15 +105,14 @@ static struct proc_struct *alloc_proc(void);
 
 **遇到的问题：**
 
-- 问题1：\[待填写]
-
+- 问题1：Lab 6 项目在任务标记处缺少整个 alloc_proc() 函数，部分进程创建、切换和回收函数也尚未接入。单独添加六个调度字段的赋值，无法建立完整的进程创建路径。
 **问题解决策略：**
 
-- 针对问题1：\[待填写]
+- 针对问题1：从已有 Lab 5 工程恢复进程管理代码，在原有 alloc_proc() 初始化完成后集中补齐六个 Lab 6 调度字段。链表节点和斜堆节点分别使用项目已有的初始化接口，进程的入队仍由唤醒流程负责。
 
 **最终结果：**
 
-经过 \[N] 次迭代，该任务最终：
+经过1次迭代，该任务最终：
 
 - ✅ 编译通过
 - ✅ 所有相关测试通过
@@ -106,7 +120,7 @@ static struct proc_struct *alloc_proc(void);
 
 **关键改进点总结（如有）：**
 
-1. \[待填写]
+1. 在保留前序实验初始化逻辑的基础上，把六个调度字段的初始化集中放在 alloc_proc() 中。这样内核线程和用户进程都从一致的未入队状态开始，RR 和 Stride 可以分别使用已初始化的队列节点。
 
 ***
 
@@ -120,29 +134,64 @@ void interrupt_handler(struct trapframe *tf);
 ```
 
 **功能说明：**
-
-\[待填写]
+interrupt_handler() 根据 tf->cause 分派中断。在 IRQ_S_TIMER 分支中，先调用 clock_set_next_event() 安排下一次时钟中断，再递增全局计数 ticks。当 current 有效时，调用 sched_class_proc_tick(current)。普通进程的节拍由当前调度类处理，时间片耗尽时设置 need_resched。空闲进程的节拍由调度框架单独处理。trap() 在返回用户态前检查 need_resched，需要重新调度时调用 schedule()。
 
 ##### 最终提示词
 
 ```markdown
-[待填写]
+根据 Lab 6 指导书中功能模块一的任务二，检查 kern/trap/trap.c 中
+lab6 function1-2 标记附近的代码，并参考已有 Lab 5 的中断处理实现，
+补齐 interrupt_handler(struct trapframe *tf)。
+
+保留软件中断、外部中断和其他时钟中断的原有分派。在 IRQ_S_TIMER 分支
+调用 clock_set_next_event() 安排下一次时钟事件，再递增 ticks。
+当 current != NULL 时调用 sched_class_proc_tick(current)，由调度框架
+转发给当前调度类。不要在中断分支中直接扣减时间片或执行进程切换。
+保留原有的 trap() 返回路径，由它在返回用户态前检查 need_resched。
+
+保留每 100 个节拍的计数输出，使内核在输出后继续运行，保证需要超过
+100 个节拍的 priority 程序能够完成。请给关键改动添加中文注释，编译后
+在 QEMU 中观察时钟、进程调度和退出情况，并如实记录验证结果。
 ```
 
 ##### 实现迭代过程
 
-\[按照任务一相同的格式]
+本任务的实现经历了 2 次代码实现迭代，过程如下：
+第一次迭代
+遇到的问题：
+- 问题1：Lab 6 模板保留了 trap_dispatch() 对 interrupt_handler() 的调用，但缺少对应函数。Lab 5 的时钟逻辑会直接给被中断的用户进程设置重调度标记，无法让 RR 或 Stride 按剩余时间片决定何时重新调度。
+问题解决策略：
+- 针对问题1：恢复前序实验的中断分派逻辑。在时钟分支保留下一次时钟事件设置和计数更新，把重调度请求改为通过 sched_class_proc_tick(current) 交给调度框架，并对 current 加入空指针检查。
+第二次迭代
+遇到的问题：
+- 问题1：原有 DEBUG_GRADE 逻辑会在第 100 个节拍调用 panic()。priority 使用 ticks 计算运行时间，子进程需要运行超过 200 个节拍才会退出，因此旧逻辑会提前终止测试。
+问题解决策略：
+- 针对问题1：保留每 100 个节拍的输出，移除输出后的提前终止逻辑，使后续时钟节拍和进程调度能够继续执行。
+最终结果：
+
+经过 2 次代码实现迭代，该任务最终：
+- ✅ RISC-V 编译和链接通过。
+- ✅ QEMU 中观察到重复的 100 ticks 输出，五个 priority 子进程均在超过 200 个节拍后退出，父进程完成等待。
+- ⚠️ 完整 make grade 在模块二的 RR 初始化断言处停止。上述运行结果来自单独启动 priority 的验证。
+关键改进点总结（如有）：
+1. 时钟驱动、调度策略和进程切换各有明确的调用位置。中断处理函数负责提供节拍，调度类负责消耗时间片，trap() 在返回用户态前根据 need_resched 决定是否进入 schedule()。
 
 ***
 
 #### 任务三：理解调度器框架的实现（理解题）
 
-1. **调度类结构体分析**：\[待填写]
-2. **运行队列结构体分析**：\[待填写]
-3. **调度器框架函数分析**：\[待填写]
-4. **调度类初始化流程**：\[待填写]
-5. **进程调度流程**：\[待填写，含流程图]
-6. **调度算法切换机制**：\[待填写]
+1. **调度类结构体分析**：struct sched_class 通过 name 标识调度策略，通过五个函数指针提供统一接口。init() 在 sched_init() 中初始化运行队列。enqueue() 在唤醒其他进程，或调度时将仍可运行的当前进程放回队列时调用。pick_next() 在 schedule() 中选择下一进程，dequeue() 随后将选中的进程移出队列。proc_tick() 在时钟节拍到来时更新普通进程的时间片。框架通过同一组函数指针调用 RR 或 Stride，队列操作和选取规则由各自的实现负责。
+2. **运行队列结构体分析**：本项目的 Lab 5 调度代码直接遍历全局进程链表 proc_list，通过进程状态查找可运行进程。Lab 6 单独引入 struct run_queue 来管理等待调度的进程。proc_num 记录队列中的进程数，max_time_slice 记录最大时间片。run_list 支持 RR 的队尾入队和队首选取，lab6_run_pool 指向 Stride 使用的斜堆根节点，便于取得当前步幅最小的进程。同一次运行由当前调度类使用与其策略对应的队列结构。
+3. **调度器框架函数分析**：sched_init() 绑定调度类，设置运行队列和最大时间片，然后调用该类的 init()。wakeup_proc() 在关闭本地中断的临界区内把目标进程设为 PROC_RUNNABLE、清除等待状态，并在目标进程不是当前进程时通过 enqueue() 入队。schedule() 清除当前进程的 need_resched，将仍可运行的当前进程交给调度类入队，再依次调用 pick_next() 和 dequeue()。队列为空时选择 idleproc，选出的进程与当前进程不同时调用 proc_run() 完成切换。
+4. **调度类初始化流程**：启动汇编建立内核地址映射后进入 kern_init()。内核完成内存和异常处理相关初始化后，依次执行 vmm_init()、sched_init() 和 proc_init()，随后初始化时钟、打开中断并进入 cpu_idle()。在 sched_init() 中，框架先初始化定时器链表，再绑定调度类、设置运行队列和 MAX_TIME_SLICE，最后调用 sched_class->init(rq)。使用 RR 时，sched_class 指向 default_sched_class，其五个函数指针对应该算法的实现。本项目当前绑定的是 stride_sched_class，初始化顺序相同。
+5. **进程调度流程**：need_resched 表示当前进程请求重新调度。时钟节拍可能使时间片耗尽，从而置位该标志。trap() 在返回用户态之前检查它，schedule() 开始处理请求时清除它。空闲进程在 cpu_idle() 中检查该标志。进程等待或退出时，也可以主动进入 schedule()
+
+   流程图：
+
+   ![进程调度流程图](./mermaid-diagram.png)
+
+
+6. **调度算法切换机制**：新增调度算法时，实现 init()、enqueue()、dequeue()、pick_next() 和 proc_tick()，把它们注册到一个 struct sched_class，并在框架可见的头文件中声明该调度类。若策略需要额外的队列或进程字段，还要补上相应定义和初始化。最后在 sched_init() 中绑定新的调度类。本项目中，default_sched_class 对应 RR，stride_sched_class 对应 Stride。两种策略遵循同一套接口，因此 wakeup_proc()、schedule() 和时钟分派都可以沿用现有调用流程。
 
 ***
 

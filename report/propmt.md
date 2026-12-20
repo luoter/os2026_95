@@ -1,3 +1,84 @@
+## [2410691-刘思岑] 功能模块一：调度器框架准备、代码更新与理解
+
+### 最终提示词
+
+````markdown
+[PROMPT]
+
+请阅读我上传的《riscv64-ucore-lab6-guide.pdf》，在当前 Lab 6 工程中完成功能模块一。请直接检查项目、修改代码并运行验证，在关键改动处添加中文注释，最后说明改动和实际验证结果。
+
+主要修改位置：
+1. kern/process/proc.c 中标有 //lab6 function1-1 的 alloc_proc()。
+2. kern/trap/trap.c 中标有 //lab6 function1-2 的 interrupt_handler()。
+
+开始修改前，请阅读指导书中功能模块一的三项任务，并检查 kern/process/proc.h、kern/process/proc.c、kern/trap/trap.c、kern/driver/clock.c、kern/schedule/sched.h、kern/schedule/sched.c 和 kern/init/init.c。对照已有 Lab 4、Lab 5 项目，确认本工程缺失的前序代码和已有的初始化约定。
+
+本次代码实现聚焦功能模块一。若缺少进入调度器所需的前序实现，按实际调用关系补回必要代码，并说明恢复内容和原因。保留现有 RR、Stride 调度类及其绑定。
+
+
+[RELY]
+
+可以依赖并复用项目已有的结构、接口和流程：
+
+1. struct proc_struct、struct run_queue 和 struct sched_class 的现有定义。
+2. kmalloc()、list_init() 和 skew_heap_init()，分别用于分配进程控制块和初始化两种调度节点。
+3. clock_set_next_event()、ticks、IRQ_S_TIMER 和 current，用于处理监督态时钟节拍。
+4. sched_class_proc_tick() 用于把节拍交给当前调度类，空闲进程由框架按既有规则处理。
+5. wakeup_proc() 和 schedule() 负责入队、选取和出队。trap() 在返回用户态前检查 need_resched，实际进程切换由调度框架完成。
+6. 已有 Lab 4、Lab 5 的进程管理、启动页表和中断处理代码。补回时以本工程的结构体、函数签名及调用顺序为准。
+
+
+[GUARANTEE]
+
+完成功能模块一要求的两个函数，保持现有签名：
+
+static struct proc_struct *alloc_proc(void);
+void interrupt_handler(struct trapframe *tf);
+
+实现必须保证：
+1. 保留前序实验已有的进程控制块初始化。分配失败时返回 NULL，新进程分配成功后处于未入队状态。
+2. 正确初始化 rq、run_link、time_slice、lab6_run_pool、lab6_stride 和 lab6_priority 六个调度字段。
+3. 每次监督态时钟中断重新设置下一次事件并更新 ticks。current 有效时把节拍交给 sched_class_proc_tick()。
+4. 保留其他中断类型的原有分派。时间片扣减和重调度标志由调度框架及当前调度类处理，实际调度沿用现有返回路径。
+5. 对模块一的关键修改和必要的前置恢复添加中文注释。执行构建和可用测试，按实际结果记录通过项和阻塞点。
+
+
+[SPECIFICATION]
+
+1. alloc_proc(void)
+
+- 使用 kmalloc() 分配 struct proc_struct，失败时返回 NULL。
+- 保留 Lab 5 的原有初始化，包括初始进程状态、PID、内核栈、上下文、页表和父子关系等字段。
+- 将 proc->rq 置为 NULL，将 proc->time_slice 置为 0，表示尚未入队、尚未分配时间片。
+- 使用 list_init(&proc->run_link) 初始化 RR 链表节点，使用 skew_heap_init(&proc->lab6_run_pool) 初始化 Stride 斜堆节点。
+- 将 proc->lab6_stride 置为 0，将 proc->lab6_priority 置为 1。
+- 进程控制块分配阶段不执行入队。后续由 wakeup_proc() 将可运行进程交给调度器，由调度类分配时间片。
+
+2. interrupt_handler(struct trapframe *tf)
+
+- 从 tf->cause 中取得中断原因，保留已有的软件中断、其他时钟中断、外部中断及默认分支。
+- 在 IRQ_S_TIMER 分支先调用 clock_set_next_event()，再递增 ticks。
+- current != NULL 时调用 sched_class_proc_tick(current)。使用统一接口，由框架处理空闲进程，由当前调度类处理普通进程。
+- 保留每 100 个节拍的计数输出，移除旧实验在第 100 个节拍提前终止内核的评分钩子，使 priority 程序可以继续运行。
+- 由 trap() 在返回用户态前检查 need_resched。中断分派函数不直接执行 schedule() 或 proc_run()。
+
+3. 调度框架理解
+
+- 说明 struct sched_class 中五个函数指针各自的作用、调用时机，以及统一接口如何让 RR 和 Stride 接入框架。
+- 比较 Lab 5 遍历 proc_list 和 Lab 6 使用 struct run_queue 的方式，说明 RR 链表、Stride 斜堆以及共有的计数和时间片字段。
+- 说明 sched_init()、wakeup_proc() 和 schedule() 的调用过程，并结合实际代码说明当前绑定的调度类。
+- 梳理从 kern_init() 初始化调度器到进入 cpu_idle() 的顺序，解释 default_sched_class 与框架的绑定关系。
+- 绘制调度流程图，标明时钟节拍、proc_tick()、need_resched、schedule() 和各调度接口的调用顺序，并体现空闲进程与用户态返回的调度入口。
+- 说明新增或切换调度算法时需要实现和绑定的接口。把以上分析整理为可用于实验报告的文字和流程图。
+
+4. 验证与最终交付
+
+- 编译并链接 RISC-V 内核。在可用的 QEMU 环境中单独运行 priority，检查时钟提示是否持续出现、五个子进程是否正常退出、父进程是否完成等待，以及内核是否输出 init check memory pass.。
+- 尝试执行项目已有的 make grade。若评分停在启动、环境或其他模块的断言处，记录实际位置和原因，分别说明完整评分和单独运行的结果。
+- 最终提供修改文件、关键函数、注释说明及实际验证结果。报告分析应与当前仓库的代码和调度类绑定一致。
+
+````
+
 ## [2411191-王可] 功能模块二：Round Robin 调度算法
 
 ### 最终提示词

@@ -29,17 +29,17 @@ kern_entry:
     csrw    satp, t0
     # 使用 sfence.vma 指令刷新 TLB
     sfence.vma
-    # 从此，我们给内核搭建出了一个完美的虚拟内存空间！
-    #nop # 可能映射的位置有些bug。。插入一个nop
-    
-    # 我们在虚拟内存空间中：随意将 sp 设置为虚拟地址！
-    lui sp, %hi(bootstacktop)
-
-    # 我们在虚拟内存空间中：随意跳转到虚拟地址！
-    # 跳转到 kern_init
-    lui t0, %hi(kern_init)
-    addi t0, t0, %lo(kern_init)
+    # 开启分页后先通过临时恒等映射取指，再跳到内核高地址。
+    lui t0, %hi(.Lkernel_virtual)
+    addi t0, t0, %lo(.Lkernel_virtual)
     jr t0
+.Lkernel_virtual:
+    # 切换完成，撤销临时映射，避免它随内核页表复制到各进程。
+    la t0, boot_identity_pte
+    sd zero, 0(t0)
+    sfence.vma
+    la sp, bootstacktop
+    tail kern_init
 
 .section .data
     # .align 2^12
@@ -56,10 +56,12 @@ bootstacktop:
     .global boot_page_table_sv39
 # 分配 4KiB 内存给预设的三级页表
 boot_page_table_sv39:
-    # 0xffffffff_c0000000 map to 0x80000000 (1G)
-    # 前 511 个页表项均设置为 0 ，因此 V=0 ，意味着是空的(unmapped)
-    .zero 8 * 511
-    # 设置最后一个页表项，PPN=0x80000，标志位 VRWXAD 均为 1
+    # 根页表第 2 项临时恒等映射 0x80000000 起的 1 GiB。
+    .zero 8 * 2
+boot_identity_pte:
+    .quad (0x80000 << 10) | 0xcb # VRXAD，仅用于过渡取指。
+    .zero 8 * (511 - 3)
+    # 根页表第 511 项将同一物理范围映射到 0xffffffffc0000000。
     .quad (0x80000 << 10) | 0xcf # VRWXAD
 
 boot_hartid:

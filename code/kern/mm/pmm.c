@@ -247,7 +247,8 @@ pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create)
         set_page_ref(page, 1);
         uintptr_t pa = page2pa(page);
         memset(KADDR(pa), 0, PGSIZE);
-        *pdep1 = pte_create(page2ppn(page), PTE_U | PTE_V);
+        // 恢复 Lab 4 的 Sv39 设置。中间级页表项只记录页表地址和有效位。
+        *pdep1 = ptd_create(page2ppn(page));
     }
 
     pde_t *pdep0 = &((pde_t *)KADDR(PDE_ADDR(*pdep1)))[PDX0(la)];
@@ -261,7 +262,8 @@ pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create)
         set_page_ref(page, 1);
         uintptr_t pa = page2pa(page);
         memset(KADDR(pa), 0, PGSIZE);
-        *pdep0 = pte_create(page2ppn(page), PTE_U | PTE_V);
+        // 恢复 Lab 4 的 Sv39 设置。中间级页表项只记录页表地址和有效位。
+        *pdep0 = ptd_create(page2ppn(page));
     }
     return &((pte_t *)KADDR(PDE_ADDR(*pdep0)))[PTX(la)];
 }
@@ -344,8 +346,7 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
         if (pde1 & PTE_V)
         {
             pd0 = page2kva(pde2page(pde1));
-            // try to free all page tables
-            free_pd0 = 1;
+            //cs-lab4 先回收当前区间内已清空的末级页表。
             do
             {
                 pde0 = pd0[PDX0(d0start)];
@@ -367,11 +368,19 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
                         pd0[PDX0(d0start)] = 0;
                     }
                 }
-                else
-                    free_pd0 = 0;
                 d0start += PTSIZE;
             } while (d0start != 0 && d0start < d1start + PDSIZE && d0start < end);
-            // free level 0 page directory only when all pde0s in it are already invalid
+
+            // Lab 6 沿用 Lab 5 的回收条件。相邻 VMA 可能共享目录，须确认整个目录为空。
+            free_pd0 = 1;
+            for (size_t i = 0; i < NPDEENTRY; i++)
+            {
+                if (pd0[i] & PTE_V)
+                {
+                    free_pd0 = 0;
+                    break;
+                }
+            }
             if (free_pd0)
             {
                 free_page(pde2page(pde1));
@@ -382,6 +391,7 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
         d0start = d1start;
     } while (d1start != 0 && d1start < end);
 }
+
 
 //lab4 请补充你在lab4中的代码
 // Insert or update the mapping from la to page, keeping reference counts in sync.
@@ -554,7 +564,12 @@ static void check_pgdir(void)
     assert((ptep = get_pte(boot_pgdir_va, PGSIZE, 0)) != NULL);
     assert(*ptep & PTE_U);
     assert(*ptep & PTE_W);
-    assert(boot_pgdir_va[0] & PTE_U);
+    // 恢复 Lab 4 的检查，验证两级非叶项的保留位均为零。
+    assert(boot_pgdir_va[0] & PTE_V);
+    assert((boot_pgdir_va[0] & (PTE_U | PTE_A | PTE_D)) == 0);
+    pde_t *next_table = KADDR(PDE_ADDR(boot_pgdir_va[0]));
+    assert(next_table[0] & PTE_V);
+    assert((next_table[0] & (PTE_U | PTE_A | PTE_D)) == 0);
     assert(page_ref(p2) == 1);
 
     assert(page_insert(boot_pgdir_va, p1, PGSIZE, 0) == 0);
