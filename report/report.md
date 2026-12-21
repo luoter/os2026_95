@@ -651,50 +651,10 @@ static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 ***
 
 ## 五、测试与验证
-
-### 1. 编译检查
-
-在 `code/` 目录执行 `make`：
-
-- `default_pmm.c`、`pmm.c`、`vmm.c`、`switch.S`、`syscall.c`、`trap.c`、`trapentry.S`、`sched.c`、`default_sched.c`、`default_sched_stride.c` 均编译通过。
-- 当前整体链接仍因功能模块一尚未完成而失败（`proc_init`、`proc_run`、`do_fork`、`interrupt_handler` 等符号未定义），待模块一补齐后再进行运行验证。
-
-### 2. 模块二 RR 调度器测试
-
-对应 `tools/test_lab6.c` 中的 `test_lab6_rr_scheduler()`，验证：
-
-- `default_sched_class.name` 为 `"RR_scheduler"`，五个接口均已绑定；
-- `RR_init()` 后 `proc_num == 0`；
-- `RR_enqueue()` 后 `proc_num == 1`、`time_slice == MAX_TIME_SLICE`；
-- `RR_pick_next()` 选择队首进程，且不改变队列状态；
-- `RR_proc_tick()` 将 `time_slice` 从 1 减到 0 并置位 `need_resched`；
-- `RR_dequeue()` 后 `proc_num == 0`。
-
-预期输出：`[Test RR Scheduler] PASS`。
-
-### 3. 模块三 Stride 调度器测试
-
-对应 `tools/test_lab6.c` 中的 `test_lab6_stride_scheduler()`，验证：
-
-- `stride_sched_class.name` 为 `"stride_scheduler"`，五个接口均已绑定；
-- `stride_init()` 后 `proc_num == 0`、`lab6_run_pool == NULL`；
-- 两个不同优先级的进程入堆后 `proc_num` 递增，`stride_pick_next()` 选择 stride 最小者并按其优先级增大其 stride；
-- `stride_proc_tick()` 将 `time_slice` 减到 0 并置位 `need_resched`；
-- `stride_dequeue()` 后 `proc_num` 正确，全部出队后 `lab6_run_pool == NULL`。
-
-预期输出：`[Test Stride Scheduler] PASS`。
-
-### 4. priority 程序验证
-
-`sched_init()` 已切换为 `stride_sched_class`。运行 `priority` 程序时，父进程 fork 5 个子进程并分别设置优先级 1～5，运行约 2 秒后比较各子进程累计的 `acc` 和退出码：
-
-- 各子进程获得的 CPU 时间（累计计数）应大致与优先级成正比，`sched result` 的输出比例应接近 1:2:3:4:5；
-- 内核启动阶段的 `check_alloc_page()`、`check_pgdir()`、`check_boot_pgdir()`、`check_vma_struct()`、`check_vmm()` 等检查应正常输出成功信息；
-- 受模块一未完成影响，本项运行验证待模块一合并后补充。
-
 **测试截图：**
 
-![测试结果截图](./images/test_result.png)
+![测试结果截图](./images/make_grade.png)
+![测试结果截图](./images/make_qemu.png)
 
 ***
 

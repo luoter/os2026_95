@@ -36,7 +36,7 @@ stride_init(struct run_queue *rq)
 {
     rq->lab6_run_pool = NULL;
     rq->proc_num = 0;
-    // max_time_slice 由 sched_init() 统一设置，此处保留
+    rq->max_time_slice = MAX_TIME_SLICE;
 }
 
 static void
